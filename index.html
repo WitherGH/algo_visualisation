@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Map Coloring Visualizer</title>
+<style>
+  body { margin: 0; font-family: Inter, Arial, sans-serif; background: #071008; color: #eef3ea; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 28px; }
+  h1 { margin: 0 0 6px; font-size: 34px; }
+  .sub { color: #b7c4b6; margin-bottom: 22px; }
+  .grid { display: grid; grid-template-columns: 1.35fr 0.85fr; gap: 18px; }
+  .card { background: #0c1510; border: 1px solid #223226; border-radius: 18px; box-shadow: 0 14px 30px rgba(0,0,0,.28); }
+  .viz { padding: 16px; }
+  .controls { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button, select { background: #d6f07d; color: #0b120c; border: none; border-radius: 10px; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+  button.secondary { background: #17241a; color: #eef3ea; border: 1px solid #2a3a2d; }
+  .status { background: #101912; border: 1px solid #223226; border-radius: 12px; padding: 12px 14px; min-height: 62px; color: #d9e3d7; }
+  .legend { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .chip { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #dbe3d9; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,.25); }
+  .log { background: #081009; border: 1px solid #223226; border-radius: 12px; padding: 12px 14px; height: 250px; overflow: auto; font-size: 14px; line-height: 1.45; color: #dbe3d9; }
+  .muted { color: #97a598; font-size: 13px; }
+  svg { width: 100%; height: auto; display: block; }
+  .label { fill: #0b120c; font-weight: 700; font-size: 16px; text-anchor: middle; dominant-baseline: middle; }
+  .edge { stroke: #7d897f; stroke-width: 3; }
+  .node { stroke: #314034; stroke-width: 2.4; }
+  .panel-title { font-size: 16px; font-weight: 700; color: #d6f07d; margin-bottom: 4px; }
+  .small { font-size: 12px; color: #aab6ab; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } .legend { grid-template-columns: repeat(2, minmax(0,1fr)); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Map Coloring Visualizer</h1>
+  <div class="sub">Minimal interactive demo for the classical backtracking algorithm on the sample graph used in the presentation.</div>
+  <div class="grid">
+    <div class="card viz">
+      <div class="panel-title">Graph view</div>
+      <div class="small">Press Step to advance one decision at a time, or Auto Play to animate the full backtracking process.</div>
+      <svg viewBox="0 0 760 520" id="graphSvg" aria-label="Map coloring graph visualization"></svg>
+    </div>
+    <div class="card controls">
+      <div>
+        <div class="panel-title">Controls</div>
+        <div class="row">
+          <label for="kSelect">Available colors</label>
+          <select id="kSelect">
+            <option value="2">2</option>
+            <option value="3" selected>3</option>
+            <option value="4">4</option>
+            <option value="5">5</option>
+          </select>
+        </div>
+      </div>
+      <div class="row">
+        <button id="stepBtn">Step</button>
+        <button id="autoBtn">Auto Play</button>
+        <button id="resetBtn" class="secondary">Reset</button>
+      </div>
+      <div class="status" id="status">Ready. Select the number of colors and begin.</div>
+      <div>
+        <div class="panel-title">Color legend</div>
+        <div class="legend" id="legend"></div>
+      </div>
+      <div>
+        <div class="panel-title">Execution log</div>
+        <div class="log" id="log"></div>
+      </div>
+      <div class="muted">Sample order: D, A, B, C, E, F, G. The demo prioritizes clarity over raw performance.</div>
+    </div>
+  </div>
+</div>
+<script>
+const palette = ['#8EC9F3', '#E9C46A', '#F4A261', '#9BE7C4', '#C8B6FF'];
+const nodes = {
+  D: { x: 380, y: 255 },
+  A: { x: 250, y: 120 },
+  B: { x: 510, y: 120 },
+  C: { x: 160, y: 255 },
+  E: { x: 600, y: 255 },
+  F: { x: 250, y: 390 },
+  G: { x: 510, y: 390 }
+};
+const edges = [['A','B'],['B','E'],['E','G'],['G','F'],['F','C'],['C','A'],['D','A'],['D','B'],['D','C'],['D','E'],['D','F'],['D','G']];
+const order = ['D','A','B','C','E','F','G'];
+const adjacency = Object.fromEntries(order.map(n => [n, []]));
+edges.forEach(([u,v]) => { adjacency[u].push(v); adjacency[v].push(u); });
+
+const svg = document.getElementById('graphSvg');
+const status = document.getElementById('status');
+const logEl = document.getElementById('log');
+const legend = document.getElementById('legend');
+const kSelect = document.getElementById('kSelect');
+const stepBtn = document.getElementById('stepBtn');
+const autoBtn = document.getElementById('autoBtn');
+const resetBtn = document.getElementById('resetBtn');
+
+let assignment = {};
+let steps = [];
+let pointer = 0;
+let timer = null;
+
+function legendHTML() {
+  legend.innerHTML = palette.map((c, i) => `<div class="chip"><span class="dot" style="background:${c}"></span>Color ${i + 1}</div>`).join('');
+}
+
+function nodeColor(name) {
+  const val = assignment[name];
+  return val ? palette[val - 1] : '#e5ebe3';
+}
+
+function safe(node, color) {
+  return adjacency[node].every(n => assignment[n] !== color);
+}
+
+function buildSteps(k) {
+  const list = [];
+  const cur = {};
+  function dfs(i) {
+    if (i === order.length) {
+      list.push({ type: 'done', node: null, color: null, snapshot: { ...cur }, message: 'A valid coloring has been found.' });
+      return true;
+    }
+    const node = order[i];
+    list.push({ type: 'visit', node, color: null, snapshot: { ...cur }, message: `Select vertex ${node}.` });
+    for (let c = 1; c <= k; c++) {
+      const ok = adjacency[node].every(n => cur[n] !== c);
+      list.push({ type: ok ? 'try-ok' : 'try-fail', node, color: c, snapshot: { ...cur }, message: ok ? `Color ${c} is safe for ${node}.` : `Color ${c} conflicts for ${node}.` });
+      if (!ok) continue;
+      cur[node] = c;
+      list.push({ type: 'assign', node, color: c, snapshot: { ...cur }, message: `Assign color ${c} to ${node}.` });
+      if (dfs(i + 1)) return true;
+      delete cur[node];
+      list.push({ type: 'backtrack', node, color: c, snapshot: { ...cur }, message: `Backtrack: remove color ${c} from ${node}.` });
+    }
+    list.push({ type: 'dead-end', node, color: null, snapshot: { ...cur }, message: `No feasible color remains for ${node}.` });
+    return false;
+  }
+  const solved = dfs(0);
+  if (!solved) {
+    list.push({ type: 'unsolved', node: null, color: null, snapshot: { ...cur }, message: 'No valid coloring exists for the selected number of colors.' });
+  }
+  return list;
+}
+
+function renderGraph(highlight = null) {
+  svg.innerHTML = '';
+  edges.forEach(([u, v]) => {
+    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line.setAttribute('x1', nodes[u].x);
+    line.setAttribute('y1', nodes[u].y);
+    line.setAttribute('x2', nodes[v].x);
+    line.setAttribute('y2', nodes[v].y);
+    line.setAttribute('class', 'edge');
+    svg.appendChild(line);
+  });
+  order.forEach(name => {
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    circle.setAttribute('cx', nodes[name].x);
+    circle.setAttribute('cy', nodes[name].y);
+    circle.setAttribute('r', highlight === name ? '34' : '30');
+    circle.setAttribute('fill', nodeColor(name));
+    circle.setAttribute('class', 'node');
+    if (highlight === name) circle.setAttribute('stroke', '#d6f07d');
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.setAttribute('x', nodes[name].x);
+    text.setAttribute('y', nodes[name].y + 1);
+    text.setAttribute('class', 'label');
+    text.textContent = name;
+    group.appendChild(circle);
+    group.appendChild(text);
+    svg.appendChild(group);
+  });
+}
+
+function appendLog(message) {
+  const div = document.createElement('div');
+  div.textContent = message;
+  logEl.appendChild(div);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+function applyStep(step) {
+  assignment = { ...step.snapshot };
+  renderGraph(step.node);
+  status.textContent = step.message;
+  appendLog(step.message);
+}
+
+function resetState() {
+  clearInterval(timer);
+  timer = null;
+  autoBtn.textContent = 'Auto Play';
+  pointer = 0;
+  assignment = {};
+  steps = buildSteps(Number(kSelect.value));
+  logEl.innerHTML = '';
+  renderGraph();
+  status.textContent = 'Ready. Select the number of colors and begin.';
+}
+
+function nextStep() {
+  if (pointer >= steps.length) {
+    clearInterval(timer);
+    timer = null;
+    autoBtn.textContent = 'Auto Play';
+    return;
+  }
+  applyStep(steps[pointer]);
+  pointer += 1;
+}
+
+stepBtn.addEventListener('click', nextStep);
+autoBtn.addEventListener('click', () => {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+    autoBtn.textContent = 'Auto Play';
+    return;
+  }
+  autoBtn.textContent = 'Pause';
+  timer = setInterval(() => {
+    if (pointer >= steps.length) {
+      clearInterval(timer);
+      timer = null;
+      autoBtn.textContent = 'Auto Play';
+      return;
+    }
+    nextStep();
+  }, 900);
+});
+resetBtn.addEventListener('click', resetState);
+kSelect.addEventListener('change', resetState);
+legendHTML();
+resetState();
+</script>
+</body>
+</html>
